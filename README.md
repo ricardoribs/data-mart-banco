@@ -1,222 +1,198 @@
-﻿# End-to-End Bank Data Pipeline
+# Bank Data Mart Pipeline
 
-Pipeline de Engenharia de Dados completo simulando um ambiente financeiro real, cobrindo todo o fluxo desde um banco transacional até a camada de consumo analítica.
+An end-to-end data engineering demonstration for a modern banking data mart. The project moves operational banking records from PostgreSQL into Google BigQuery, orchestrates ingestion and transformation with Apache Airflow, models analytical datasets with dbt, and provides a Ruby command-line consumer for the resulting customer KPIs.
 
-O projeto vai de um PostgreSQL operacional até um dashboard executivo, passando por Data Lake no BigQuery, transformações com dbt, orquestração com Airflow e exposição dos dados por meio de uma API em Ruby.
+The repository uses sample data and is intended for learning and demonstration. It is not a production credit decisioning or banking system.
 
----
+## Executive Summary
 
-## Visão Geral da Arquitetura
+| Area | Implementation |
+| --- | --- |
+| Source | PostgreSQL tables for users, loans, investments, and card transactions |
+| Ingestion | Python and pandas, configured with YAML |
+| Warehouse | BigQuery raw, staging, metadata, and mart datasets |
+| Orchestration | Airflow DAG for ingestion, dbt runs, and dbt tests |
+| Analytics | dbt staging views and customer-level mart models |
+| Consumption | Ruby CLI that queries the KPI mart and masks names by default |
+| Local infrastructure | Docker Compose |
 
-```mermaid
-graph TD
-    A[PostgreSQL Transacional] -->|Extract & Load| B[Python Ingestion]
-    B --> C[BigQuery - Raw Layer]
-    C -->|dbt Staging| D[BigQuery - Staging]
-    D -->|dbt Marts| E[BigQuery - Data Marts]
-    E -->|KPIs| F[Tabelas Analíticas]
-    F --> G[Ruby API]
-
-    H[Apache Airflow] --> B
-    H --> D
-    H --> E
-```
-
-### Diagrama Detalhado (Segurança e Camadas)
+## Architecture Overview
 
 ```mermaid
-graph LR
-  subgraph Origem
-    PG[(PostgreSQL)]
-  end
-  subgraph Ingestao
-    ING[Ingestion Service]
-    LOGS[(Logs/Metrics)]
-  end
-  subgraph BigQuery
-    RAW[bank_raw]
-    STG[bank_raw_staging]
-    MART[bank_mart]
-    META[bank_meta]
-  end
-  subgraph Consumo
-    API[Ruby API]
-  end
-  PG --> ING --> STG --> RAW
-  RAW --> MART
-  ING --> LOGS
-  ING --> META
-  MART --> API
+flowchart LR
+    PG[(PostgreSQL source)]
+    AF[Apache Airflow DAG]
+    ING[Python ingestion]
+    RAW[(BigQuery: bank_raw)]
+    STAGE[(BigQuery: bank_raw_staging)]
+    META[(BigQuery: bank_meta)]
+    DBT[dbt staging views]
+    MART[(BigQuery: bank_mart)]
+    CLI[Ruby analytics CLI]
+
+    PG --> ING
+    ING --> STAGE
+    STAGE --> RAW
+    ING --> META
+    RAW --> DBT
+    DBT --> MART
+    MART --> CLI
+
+    AF -. orchestrates .-> ING
+    AF -. runs dbt .-> DBT
+    AF -. validates models .-> MART
 ```
 
----
+Airflow runs the configured sequence: Python ingestion, `dbt run`, and `dbt test`. The DAG is scheduled daily at 05:00 with catch-up disabled. The Ruby application is a command-line example; it is not an HTTP API.
 
-## Tech Stack
+## Data Flow and Models
 
-* Fonte: PostgreSQL (Docker)
-* Ingestão: Python (Pandas, SQLAlchemy)
-* Data Warehouse: Google BigQuery
-* Transformação: dbt (Data Build Tool)
-* Orquestração: Apache Airflow (Docker)
-* Consumo: Ruby (simulação de backend API)
-* Infraestrutura: Docker e Docker Compose
+1. **Extract and load:** Python reads the source tables from PostgreSQL, validates configured columns, converts configured date fields, and loads records into BigQuery. Table and schema settings are maintained in `config/tables.yaml` and `config/schemas.yaml`.
+2. **Warehouse layers:** Ingestion uses `bank_raw_staging` as a load area and writes source tables to `bank_raw`. Ingestion logs and data quality metrics are written to `bank_meta`.
+3. **Transform:** dbt creates staging views and mart tables in BigQuery. The included marts are `dim_clientes`, `fact_credito`, and `kpi_performance_geral`.
+4. **Consume:** The KPI mart reports customer investment totals, active loan balances, and card spending. The Ruby CLI queries the top five customers by net investment less active loan balance, then applies a simple customer segment label.
 
----
+The segment label is an illustrative rule based on investment balance. It is not a credit score or a lending recommendation. Customer names are masked unless `ALLOW_PII=true`.
 
-## Arquitetura de Dados
+## Repository Structure
 
-1. Ingestão (Extract & Load)
-
-   * Scripts em Python extraem dados de clientes, transações e empréstimos do PostgreSQL.
-   * Os dados brutos são carregados no BigQuery na camada `bank_raw`.
-
-2. Transformação (Transform)
-
-   * O dbt é responsável pela modelagem analítica:
-
-     * Staging: limpeza, padronização e tipagem dos dados.
-     * Marts: construção de fatos e dimensões utilizando Star Schema.
-     * KPIs: cálculo de métricas como saldo líquido, exposição ao risco e segmentação de clientes.
-
-3. Orquestração
-
-   * Uma DAG no Airflow executa diariamente o pipeline completo.
-   * Dependências garantem a ordem correta: ingestão, testes de qualidade e transformações dbt.
-
-4. Serving
-
-   * Uma aplicação em Ruby consome os dados tratados diretamente do BigQuery.
-   * A API simula o backend de um aplicativo bancário ou dashboard executivo.
-
----
-
-## Como Executar o Projeto
-
-### Pré-requisitos
-
-* Docker e Docker Compose
-* Conta no Google Cloud Platform com Service Account
-* Python 3.8 ou superior
-
----
-
-### Configuração do Ambiente
-
-1. Clone o repositório.
-2. Copie `.env.example` para `.env` e preencha com valores reais.
-3. Adicione a credencial de Service Account do GCP em `secrets/gcp-sa.json` (somente para uso local).
-4. Configure o SDK do Google Cloud localmente ou use `GOOGLE_APPLICATION_CREDENTIALS` via `.env`.
-5. Gere `AIRFLOW_FERNET_KEY` (ex.: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`).
-6. Ajuste `config/tables.yaml` e `config/schemas.yaml` conforme seu esquema real.
-
----
-
-### Infraestrutura (Airflow)
-
-```bash
-cd airflow_infra
-docker-compose --env-file ../.env up -d --build
+```text
+.
+├── .github/workflows/ci.yml       # GitHub Actions workflow
+├── airflow_infra/                 # Airflow and metadata database Compose setup
+├── bank_dbt/                      # dbt project, sources, tests, and models
+├── config/                        # Ingestion table and schema configuration
+├── dags/                          # Airflow DAG and ingestion entry point
+├── docs/                          # Execution evidence screenshots
+├── ruby_app/                      # BigQuery command-line consumer
+├── scripts/reset_dados.py          # Creates and seeds local demo source tables
+├── src/ingestion/                 # Extraction, validation, and BigQuery loading
+├── src/utils/                     # Logging, metrics, and validation helpers
+├── tests/                         # Python unit tests
+├── .env.example                   # Local configuration template
+└── docker-compose.yaml            # PostgreSQL source database
 ```
 
-A interface do Airflow ficará disponível em:
+## Prerequisites
 
-```
-http://localhost:8085
-```
+- Docker Desktop with Docker Compose
+- A Google Cloud project with BigQuery enabled
+- A Google Cloud service account JSON key with permissions to create and query the required BigQuery datasets and tables
+- Git
+- Python 3.11 for optional local tooling
 
-Credenciais de acesso:
+Do not commit credentials, `.env` files, or service account keys. The repository ignores `.env` and the `secrets/` directory.
 
-* Definidas em `.env` (AIRFLOW_ADMIN_USER / AIRFLOW_ADMIN_PASSWORD)
+## Configuration
 
----
+From the repository root, create the local environment file and credentials directory:
 
-### Execução do Pipeline
-
-1. Acesse o Airflow.
-2. Ative a DAG `bank_data_pipeline`.
-3. O pipeline executará automaticamente a ingestão e as transformações dbt.
-
----
-
-### Teste da Aplicação Ruby
-
-Para simular o consumo dos dados analíticos:
-
-```bash
-cd ruby_app
-docker build -t banco-ruby-api .
-docker run --env-file ..\.env -v ${PWD}/..\secrets:/app/secrets:ro banco-ruby-api
+```powershell
+Copy-Item .env.example .env
+New-Item -ItemType Directory -Force secrets
 ```
 
----
+Edit `.env` and replace all placeholder values. Set `BIGQUERY_PROJECT_ID` to your Google Cloud project and place the service account key at `secrets/gcp-sa.json`.
 
-## Resultados
+The dbt source definition in `bank_dbt/models/sources.yml` currently names the example project `bank-data-mart-2024`. Change its `database` value to the same project ID used in `.env` before running dbt against another project. The dbt profile reads `BIGQUERY_PROJECT_ID` from the environment and uses the `bank_mart` dataset.
 
-O pipeline gera a tabela analítica `kpi_performance_geral`, permitindo segmentação de clientes e análise financeira em tempo quase real.
+Generate a valid Airflow Fernet key and a separate webserver secret key; do not leave the example placeholders in place. With Python and `cryptography` installed, generate a Fernet key with:
 
-Exemplo de resposta da API Ruby:
-
-```json
-{ "nome": "Maria S.", "saldo": 15000.0, "categoria": "Varejo" }
-{ "nome": "João S.", "saldo": -3500.0, "categoria": "Varejo" }
+```powershell
+python -m pip install cryptography
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
----
+Use the first value for `AIRFLOW_FERNET_KEY` and the second for `AIRFLOW_WEBSERVER_SECRET_KEY`. If you change the Airflow metadata database credentials, update `AIRFLOW_DB_CONN` to match.
 
-## Decisões Técnicas
+## Run the Pipeline Locally
 
-- Ingestão com staging + MERGE no BigQuery para idempotência.
-- Configurações em YAML para tabelas, colunas de data e validações.
-- Observabilidade via logs estruturados e métricas em `bank_meta`.
-- Qualidade de dados com testes dbt e testes SQL custom.
-- Segredos: suporte a Airflow Connections via `POSTGRES_CONN_ID`.
+### 1. Start the source database
 
----
+Run this from the repository root. Docker Compose reads the root `.env` file automatically.
 
-### Evidências de Execução
+```powershell
+docker compose up -d postgres_source
+```
 
-### Pipeline Executado com Sucesso
-Fluxo de orquestração completo no Airflow: da ingestão PostgreSQL à modelagem dbt
-![Airflow Graph](docs/airflow_success.PNG)
+### 2. Start Airflow
 
-### Saída da API
-Aplicação Ruby a consumir dados tratados do BigQuery via Google Client Library
-![Ruby Output](docs/ruby_terminal.PNG)
+```powershell
+Set-Location airflow_infra
+docker compose --env-file ../.env up -d --build
+```
 
-### BigQuery Preview
-Data Mart final no BigQuery pronto para consumo analítico
-![BigQuery View](docs/bigquery.PNG)
+The Airflow web interface is available at [http://localhost:8085](http://localhost:8085). Sign in with `AIRFLOW_ADMIN_USER` and `AIRFLOW_ADMIN_PASSWORD` from `.env`.
 
----
+Install the dbt packages in the scheduler container before the first DAG run:
 
-## Runbook (Troubleshooting)
+```powershell
+docker compose --env-file ../.env exec airflow-scheduler bash -c "cd /opt/airflow/dags/bank_dbt && dbt deps"
+```
 
-- Airflow Webserver não abre: verifique `AIRFLOW__WEBSERVER__WEB_SERVER_MASTER_TIMEOUT` e os logs do container.
-- Erros de ingestão no Airflow: valide conexão Postgres e variáveis `POSTGRES_*`.
-- dbt falha por credenciais: confirme `BIGQUERY_PROJECT_ID` e o tipo de credencial (service account em produção).
-- dbt_utils: rode `dbt deps` antes de `dbt test`.
-- BigQuery sem billing: MERGE será substituído por CREATE OR REPLACE automaticamente.
+### 3. Create sample source data
 
----
+The repository includes a script that creates and seeds the four demo source tables. Run it inside the Airflow scheduler container so it uses the configured PostgreSQL connection:
 
-## Data Dictionary (Resumo)
+```powershell
+docker compose --env-file ../.env exec airflow-scheduler python /opt/airflow/dags/scripts/reset_dados.py
+```
 
-- `stg_users`: clientes (user_id, nome_completo, email, data_cadastro)
-- `stg_loans`: empréstimos (loan_id, user_id, valor_emprestimo, status, taxa_juros, data_solicitacao)
-- `stg_investments`: investimentos (investment_id, user_id, tipo_investimento, valor_investido, data_investimento)
-- `stg_cards`: transações de cartão (transaction_id, user_id, valor_transacao, categoria, data_transacao)
+**This script truncates the `users`, `loans`, `investments`, and `card_transactions` tables before inserting sample records. Run it only against a disposable demo database.**
 
----
+### 4. Trigger the DAG
 
-## Data Lineage
+In the Airflow UI, enable `bank_data_pipeline` and trigger a run. The DAG executes ingestion, dbt models, and dbt quality tests in sequence. Monitor the task logs in Airflow.
 
-- Gere a documentação: `dbt docs generate`
-- Sirva localmente: `dbt docs serve`
-- Integração recomendada: DataHub ou Amundsen (catálogo e lineage).
+### 5. Run the Ruby consumer
 
----
+Return to the repository root and build the CLI image:
 
-## Autor
+```powershell
+Set-Location ..
+docker build -t bank-data-mart-ruby .\ruby_app
+$secretsPath = (Resolve-Path .\secrets).Path
+docker run --rm --env-file .env --mount "type=bind,source=$secretsPath,target=/app/secrets,readonly" bank-data-mart-ruby
+```
 
-Ricardo
-Data Engineer
+The consumer reads `BIGQUERY_TABLE` from `.env`, which defaults to `bank_mart.kpi_performance_geral`. Keep `ALLOW_PII=false` unless displaying full names is appropriate for your environment.
+
+## CI Workflow
+
+The GitHub Actions workflow at `.github/workflows/ci.yml` runs the Python unit tests on pushes and pull requests. It also contains optional dbt compile and dbt test jobs gated by repository secrets. Review the workflow's expected secret names and environment mappings before configuring BigQuery credentials in GitHub.
+
+Local documentation changes do not run CI. A workflow run occurs only after the repository receives a push or pull request.
+
+## Operational Notes
+
+- The source PostgreSQL service and the Airflow metadata PostgreSQL service are separate containers with separate data volumes.
+- Airflow connects to the source database through `host.docker.internal:5433`, as configured in `.env`.
+- The service account key is mounted read-only into the Airflow and Ruby containers.
+- Run `dbt deps` in the Airflow scheduler container after setup and whenever dbt package dependencies change.
+- Ingestion behavior, required columns, date handling, and merge settings are controlled by the YAML files under `config/`.
+- The Python tests cover selected ingestion helpers; they do not validate access to a live BigQuery project.
+
+## Troubleshooting
+
+| Issue | Checks |
+| --- | --- |
+| Airflow is unavailable on port 8085 | Check `docker compose ps` and the Airflow webserver logs from `airflow_infra`. |
+| Source connection fails | Confirm the source container is healthy, port `5433` is available, and PostgreSQL variables in `.env` match. |
+| BigQuery authentication fails | Confirm `secrets/gcp-sa.json` exists, the mounted path is correct, the key is valid, and the service account has the required permissions. |
+| dbt cannot find source tables | Check the project ID and dataset in `bank_dbt/models/sources.yml` and confirm ingestion completed successfully. |
+| dbt reports missing packages | Run `dbt deps` from the `bank_dbt` directory in the Airflow environment. |
+
+## Execution Evidence
+
+### Airflow Pipeline
+
+![Airflow pipeline execution](docs/airflow_success.PNG)
+
+### BigQuery Data Mart
+
+![BigQuery data mart preview](docs/bigquery.PNG)
+
+### Ruby CLI Output
+
+![Ruby command-line output](docs/ruby_terminal.PNG)

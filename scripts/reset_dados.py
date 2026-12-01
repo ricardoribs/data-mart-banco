@@ -19,7 +19,7 @@ if PG_SSLMODE and PG_DRIVER == "psycopg2":
     DB_CONNECTION = f"{DB_CONNECTION}?sslmode={PG_SSLMODE}"
 
 def reset_database():
-    print("🧹 Iniciando criação do banco de dados...")
+    print("Iniciando criação do banco de dados...")
     print(f"   -> Conectando em: {DB_CONNECTION.split('@')[1]}") 
     
     try:
@@ -98,10 +98,10 @@ def reset_database():
             
             conn.commit()
 
-        print("✅ Banco de dados recriado e populado com sucesso!")
+        print("Banco de dados recriado e populado com sucesso!")
 
     except Exception as e:
-        print(f"\n❌ ERRO: {e}")
+        print(f"\nERRO: {e}")
 
 if __name__ == "__main__":
     reset_database()
